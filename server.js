@@ -22,6 +22,42 @@ db.exec(`
   )
 `);
 
+// Speed history (persisted so charts survive page reloads and restarts)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS traffic_history (
+    ts INTEGER NOT NULL,
+    iface TEXT NOT NULL,
+    tx REAL NOT NULL,
+    rx REAL NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_traffic_history_ts ON traffic_history (ts);
+`);
+const HISTORY_MS = parseFloat(process.env.HISTORY_MINUTES || "30") * 60 * 1000;
+const insertHistory = db.prepare("INSERT INTO traffic_history (ts, iface, tx, rx) VALUES (?, ?, ?, ?)");
+const saveHistory = db.transaction((ts, speeds) => {
+  for (const [name, s] of Object.entries(speeds)) insertHistory.run(ts, name, s.txMbps, s.rxMbps);
+});
+const pruneHistory = () =>
+  db.prepare("DELETE FROM traffic_history WHERE ts < ?").run(Date.now() - HISTORY_MS);
+pruneHistory();
+setInterval(pruneHistory, 60 * 1000);
+
+function loadHistory() {
+  const rows = db
+    .prepare("SELECT ts, iface, tx, rx FROM traffic_history WHERE ts >= ? ORDER BY ts")
+    .all(Date.now() - HISTORY_MS);
+  const wan = new Map();
+  const vlan = new Map();
+  for (const r of rows) {
+    const target = INTERFACES.includes(r.iface) ? wan : VLAN_INTERFACES.includes(r.iface) ? vlan : null;
+    if (!target) continue;
+    if (!target.has(r.ts)) target.set(r.ts, {});
+    target.get(r.ts)[r.iface] = { txMbps: r.tx, rxMbps: r.rx };
+  }
+  const toList = (m) => [...m].map(([ts, speeds]) => ({ timestamp: ts / 1000, speeds }));
+  return { wan: toList(wan), vlan: toList(vlan) };
+}
+
 // Seed default admin if not exists
 const defaultUser = db.prepare("SELECT id FROM admins WHERE username = ?").get("admin");
 if (!defaultUser) {
@@ -54,7 +90,8 @@ const PASSWORD = process.env.MIKROTIK_PASSWORD || "";
 const PORT = parseInt(process.env.MIKROTIK_PORT || "8728");
 const INTERFACES = (process.env.MIKROTIK_INTERFACES || "ether1,ether2,ether3")
   .split(",")
-  .map((i) => i.trim());
+  .map((i) => i.trim())
+  .filter(Boolean);
 const VLAN_INTERFACES = (process.env.MIKROTIK_VLAN_INTERFACES || "")
   .split(",")
   .map((i) => i.trim())
@@ -405,8 +442,10 @@ async function startMonitor() {
       if (VLAN_INTERFACES.includes(name)) vlanSpeeds[name] = data;
     }
 
-    io.emit("traffic", { timestamp: Date.now() / 1000, speeds: wanSpeeds });
-    io.emit("vlan_traffic", { timestamp: Date.now() / 1000, speeds: vlanSpeeds });
+    const now = Date.now();
+    saveHistory(now, { ...wanSpeeds, ...vlanSpeeds });
+    io.emit("traffic", { timestamp: now / 1000, speeds: wanSpeeds });
+    io.emit("vlan_traffic", { timestamp: now / 1000, speeds: vlanSpeeds });
 
     setTimeout(loop, POLL_INTERVAL);
   };
@@ -462,7 +501,10 @@ io.on("connection", (socket) => {
     socket.emit("connected", { host: connectedHost, routerName });
   }
 
-  socket.on("start_monitor", () => startMonitor());
+  socket.on("start_monitor", () => {
+    socket.emit("history", loadHistory());
+    startMonitor();
+  });
 
   // Admin panel: join watchers group
   socket.on("admin_watch", () => {

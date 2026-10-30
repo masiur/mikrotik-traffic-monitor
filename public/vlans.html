@@ -163,7 +163,7 @@
             });
         });
 
-        const MAX_POINTS = 120;
+        const MAX_POINTS = 1800; // 30 min at 1s polling
         const charts = {};
         let vlanInterfaces = [];
 
@@ -284,6 +284,25 @@
             socket.on('connected', (data) => {
                 document.getElementById('statusDot').classList.add('connected');
                 document.getElementById('statusText').textContent = `${data.routerName} @ ${data.host}`;
+            });
+
+            socket.on('history', (history) => {
+                vlanInterfaces.forEach(iface => {
+                    const chart = charts[iface];
+                    if (!chart) return;
+                    chart.data.labels = [];
+                    chart.data.datasets[0].data = [];
+                    chart.data.datasets[1].data = [];
+                    history.vlan.forEach(sample => {
+                        const s = sample.speeds[iface];
+                        if (!s) return;
+                        // Swapped perspective: TX = user download, RX = user upload
+                        chart.data.labels.push(new Date(sample.timestamp * 1000).toLocaleTimeString());
+                        chart.data.datasets[0].data.push(s.txMbps);
+                        chart.data.datasets[1].data.push(s.rxMbps);
+                    });
+                    chart.update('none');
+                });
             });
 
             socket.on('vlan_traffic', (data) => {

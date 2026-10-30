@@ -97,6 +97,13 @@
         .iface-status.running { background: var(--running-bg); color: var(--running-text); }
         .iface-status.down { background: var(--down-bg); color: var(--down-text); }
         canvas { max-height: 200px; }
+        #chart-compare { max-height: 320px; }
+        .cmp-toggle { display: flex; gap: 4px; }
+        .cmp-toggle button {
+            font-size: 12px; padding: 4px 12px; border-radius: 6px; cursor: pointer;
+            background: var(--surface); color: var(--text-heading); border: 1px solid var(--border);
+        }
+        .cmp-toggle button.active { background: #3b82f6; border-color: #3b82f6; color: #fff; }
         .error-banner {
             background: var(--error-bg); border: 1px solid var(--error-border);
             color: var(--error-text); padding: 12px 16px; border-radius: 8px;
@@ -125,6 +132,16 @@
     <div class="container">
         <div class="error-banner" id="errorBanner"></div>
         <div class="summary-row" id="summaryRow"></div>
+        <div class="chart-card" id="compareCard" style="margin-bottom: 16px;">
+            <div class="chart-header">
+                <span class="chart-title">Compare all networks</span>
+                <div class="cmp-toggle">
+                    <button id="cmpDl" class="active">Download</button>
+                    <button id="cmpUl">Upload</button>
+                </div>
+            </div>
+            <canvas id="chart-compare"></canvas>
+        </div>
         <div class="chart-grid" id="chartGrid"></div>
     </div>
 
@@ -157,7 +174,7 @@
             });
         });
 
-        const MAX_POINTS = 120;
+        const MAX_POINTS = 1800; // 30 min at 1s polling
         const charts = {};
         let interfaces = [];
 
@@ -165,6 +182,73 @@
         const UL_COLOR = '#94a3b8';
         const DL_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2v9m0 0L4.5 7.5M8 11l3.5-3.5" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 13h10" stroke="#22c55e" stroke-width="2" stroke-linecap="round"/></svg>';
         const UL_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 14V5m0 0L4.5 8.5M8 5l3.5 3.5" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 3h10" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/></svg>';
+
+        // Combined comparison chart: one distinct color per interface
+        const CMP_COLORS = ['#3b82f6', '#f97316', '#a855f7', '#ef4444', '#14b8a6'];
+        const cmp = { labels: [], rx: {}, tx: {}, mode: 'rx' };
+
+        function cmpReset() {
+            cmp.labels = [];
+            interfaces.forEach(i => { cmp.rx[i] = []; cmp.tx[i] = []; });
+        }
+
+        function cmpAdd(label, speeds) {
+            cmp.labels.push(label);
+            interfaces.forEach(i => {
+                cmp.rx[i].push(speeds[i] ? speeds[i].rxMbps : null);
+                cmp.tx[i].push(speeds[i] ? speeds[i].txMbps : null);
+            });
+            if (cmp.labels.length > MAX_POINTS) {
+                cmp.labels.shift();
+                interfaces.forEach(i => { cmp.rx[i].shift(); cmp.tx[i].shift(); });
+            }
+        }
+
+        function cmpRender() {
+            const chart = charts.__compare;
+            if (!chart) return;
+            chart.data.labels = cmp.labels;
+            chart.data.datasets.forEach((ds, idx) => { ds.data = cmp[cmp.mode][interfaces[idx]]; });
+            chart.update('none');
+        }
+
+        function initCompare() {
+            cmpReset();
+            const cc = chartColors();
+            charts.__compare = new Chart(document.getElementById('chart-compare').getContext('2d'), {
+                type: 'line',
+                data: {
+                    labels: cmp.labels,
+                    datasets: interfaces.map((iface, idx) => ({
+                        label: iface, data: cmp.rx[iface],
+                        borderColor: CMP_COLORS[idx % CMP_COLORS.length],
+                        backgroundColor: CMP_COLORS[idx % CMP_COLORS.length],
+                        fill: false, tension: 0.3, pointRadius: 0, borderWidth: 2,
+                    })),
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: true,
+                    animation: { duration: 0 },
+                    interaction: { mode: 'index', intersect: false },
+                    scales: {
+                        x: { display: true, grid: { color: cc.grid }, ticks: { color: cc.tick, maxTicksLimit: 10, font: { size: 10 } } },
+                        y: { display: true, beginAtZero: true, grid: { color: cc.grid }, ticks: { color: cc.tick, font: { size: 10 }, callback: v => formatSpeed(v) } },
+                    },
+                    plugins: {
+                        legend: { display: true, labels: { color: cc.legend, boxWidth: 12, font: { size: 11 } } },
+                        tooltip: { callbacks: { label: ctx => ctx.dataset.label + ': ' + formatSpeed(ctx.raw) } },
+                    },
+                },
+            });
+            const setMode = (m) => {
+                cmp.mode = m;
+                document.getElementById('cmpDl').classList.toggle('active', m === 'rx');
+                document.getElementById('cmpUl').classList.toggle('active', m === 'tx');
+                cmpRender();
+            };
+            document.getElementById('cmpDl').onclick = () => setMode('rx');
+            document.getElementById('cmpUl').onclick = () => setMode('tx');
+        }
 
         function formatSpeed(mbps) {
             if (mbps >= 1000) return (mbps / 1000).toFixed(2) + ' Gbps';
@@ -205,19 +289,20 @@
                 </div>
             `;
 
-            interfaces.forEach(iface => {
+            interfaces.forEach((iface, idx) => {
+                const color = CMP_COLORS[idx % CMP_COLORS.length];
                 summaryRow.innerHTML += `
-                    <div class="summary-card">
-                        <div class="label">${iface}</div>
-                        <div class="speed-row">${DL_ICON}<span class="speed-val dl" id="speed-rx-${iface}">0 Kbps</span></div>
-                        <div class="speed-row">${UL_ICON}<span class="speed-val ul" id="speed-tx-${iface}">0 Kbps</span></div>
+                    <div class="summary-card" style="border-left: 4px solid ${color};">
+                        <div class="label" style="color: ${color};">${iface}</div>
+                        <div class="speed-row">${DL_ICON}<span class="speed-val" style="color: ${color};" id="speed-rx-${iface}">0 Kbps</span></div>
+                        <div class="speed-row">${UL_ICON}<span class="speed-val" style="color: ${color}; opacity: .65;" id="speed-tx-${iface}">0 Kbps</span></div>
                         <div class="sub"><span class="iface-status" id="status-${iface}">--</span></div>
                     </div>
                 `;
                 chartGrid.innerHTML += `
-                    <div class="chart-card">
+                    <div class="chart-card" style="border-left: 4px solid ${color};">
                         <div class="chart-header">
-                            <span class="chart-title">${iface}</span>
+                            <span class="chart-title" style="color: ${color};">${iface}</span>
                             <div class="chart-live">
                                 <span class="chart-live-item dl">${DL_ICON}&nbsp;<span id="live-rx-${iface}">0</span></span>
                                 <span class="chart-live-item ul">${UL_ICON}&nbsp;<span id="live-tx-${iface}">0</span></span>
@@ -229,15 +314,17 @@
             });
 
             const cc = chartColors();
-            interfaces.forEach(iface => {
+            initCompare();
+            interfaces.forEach((iface, idx) => {
+                const color = CMP_COLORS[idx % CMP_COLORS.length];
                 const ctx = document.getElementById(`chart-${iface}`).getContext('2d');
                 charts[iface] = new Chart(ctx, {
                     type: 'line',
                     data: {
                         labels: [],
                         datasets: [
-                            { label: 'Download', data: [], borderColor: DL_COLOR, backgroundColor: DL_COLOR + '30', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 },
-                            { label: 'Upload', data: [], borderColor: UL_COLOR, backgroundColor: UL_COLOR + '15', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 1 },
+                            { label: 'Download', data: [], borderColor: color, backgroundColor: color + '30', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 },
+                            { label: 'Upload', data: [], borderColor: color + '99', backgroundColor: color + '15', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 1, borderDash: [4, 3] },
                         ],
                     },
                     options: {
@@ -274,6 +361,27 @@
             socket.on('connected', (data) => {
                 document.getElementById('statusDot').classList.add('connected');
                 document.getElementById('statusText').textContent = `${data.routerName} @ ${data.host}`;
+            });
+
+            socket.on('history', (history) => {
+                interfaces.forEach(iface => {
+                    const chart = charts[iface];
+                    if (!chart) return;
+                    chart.data.labels = [];
+                    chart.data.datasets[0].data = [];
+                    chart.data.datasets[1].data = [];
+                    history.wan.forEach(sample => {
+                        const s = sample.speeds[iface];
+                        if (!s) return;
+                        chart.data.labels.push(new Date(sample.timestamp * 1000).toLocaleTimeString());
+                        chart.data.datasets[0].data.push(s.rxMbps);
+                        chart.data.datasets[1].data.push(s.txMbps);
+                    });
+                    chart.update('none');
+                });
+                cmpReset();
+                history.wan.forEach(sample => cmpAdd(new Date(sample.timestamp * 1000).toLocaleTimeString(), sample.speeds));
+                cmpRender();
             });
 
             socket.on('traffic', (data) => {
@@ -314,6 +422,9 @@
                         chart.update('none');
                     }
                 });
+
+                cmpAdd(label, speeds);
+                cmpRender();
 
                 document.getElementById('totalRx').textContent = formatSpeed(totalRx);
                 document.getElementById('totalTx').textContent = formatSpeed(totalTx);
