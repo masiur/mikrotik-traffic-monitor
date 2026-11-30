@@ -6,6 +6,7 @@ const path = require("path");
 const session = require("express-session");
 const Database = require("better-sqlite3");
 const crypto = require("crypto");
+const { startDestinationPoller } = require("./destinations/poller");
 require("dotenv").config();
 
 const app = express();
@@ -286,6 +287,9 @@ app.get("/api/admin/vlans", requireAuth, async (req, res) => {
   res.json({ vlans });
 });
 
+// In-flight router connect, shared by connectRouter() callers. Declared before the first call below.
+let connecting = null;
+
 // Auto-connect on startup for admin API
 connectRouter().then((api) => {
   if (api) {
@@ -302,7 +306,14 @@ let apiClient = null;
 let connectedHost = null;
 let routerName = "MikroTik";
 
-async function connectRouter() {
+// Callers that arrive while a connect is in progress share it, so startup, the speed monitor and
+// the destination poller don't each open their own router login.
+function connectRouter() {
+  if (!connecting) connecting = connectAnyHost().finally(() => (connecting = null));
+  return connecting;
+}
+
+async function connectAnyHost() {
   for (const host of HOSTS) {
     try {
       console.log(`[*] Trying ${host}:${PORT}...`);
@@ -521,6 +532,11 @@ io.on("connection", (socket) => {
     if (filters.type !== undefined) adminFilters.type = filters.type;
   });
 });
+
+// Destination + uplink monitor for the Cloudflare dashboard, on the shared router connection.
+if (process.env.WORKER_URL && process.env.AGENT_TOKEN) {
+  startDestinationPoller(async () => apiClient?.api || connectRouter(), INTERFACES);
+}
 
 server.listen(WEB_PORT, WEB_HOST, () => {
   console.log(`[*] WAN interfaces: ${INTERFACES.join(", ")}`);

@@ -5,7 +5,10 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test": "node --test test/destinations.test.js",
+    "router-rules": "node destinations/router-rules.js",
+    "router-rules:apply": "node --env-file=.env destinations/apply-rules.js"
   },
   "keywords": [],
   "author": "",
@@ -16,6 +19,7 @@
     "dotenv": "^17.4.0",
     "express": "^5.2.1",
     "express-session": "^1.19.0",
+    "node-routeros": "^1.6.8",
     "routeros-client": "^1.1.1",
     "socket.io": "^4.8.3"
   }

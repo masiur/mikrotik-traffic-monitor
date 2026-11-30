@@ -12,7 +12,10 @@ Real-time MikroTik router traffic monitor. Single-process Node.js server that co
 - `npm run dev` — run with `--watch` for auto-restart on file changes
 - `docker compose up --build` — run via Docker
 
-No test suite or linter is configured.
+- `npm test` — checks for the destination monitor logic (`test/destinations.test.js`)
+- `npm run router-rules` / `npm run router-rules:apply` — print or install the TLS SNI mangle rules
+
+No linter is configured.
 
 ## Architecture
 
@@ -29,6 +32,8 @@ No test suite or linter is configured.
 - `index.html` — WAN traffic dashboard (Chart.js graphs, download=rx, upload=tx from router perspective)
 - `vlans.html` — VLAN traffic dashboard (perspective is swapped: download=tx, upload=rx from user perspective)
 - `admin.html` — Connected users table (IP, MAC, hostname from ARP + DHCP data), protected by HTTP Basic Auth
+
+**Destination monitor (`destinations/`):** started from `server.js` when `WORKER_URL` and `AGENT_TOKEN` are set. Every `DEST_POLL_SECONDS` it reads `/ip/firewall/connection`, `/interface` (uplinks from `UPLINKS`, default `MIKROTIK_INTERFACES`) and the `dm-` SNI address-lists on the shared connection, aggregates per-minute bytes by service/site/destination/uplink (`core.js`, pure and tested), labels raw IPs with their network owner (`names.js`, Team Cymru DNS), and POSTs to the Cloudflare Worker in `../router-destination-monitor`. First poll after start or an error is only a baseline.
 
 **Key API endpoints:**
 - `GET /api/config` — public, returns app title/logo/interface list for frontend init
@@ -47,7 +52,7 @@ All config via `.env` (see `.env.example`). Key variables:
 
 ## Important Patterns
 
-- The `apiClient` global holds the active RouterOS connection (`{ client, api }`). Both the monitor loop and admin endpoint share it.
+- The `apiClient` global holds the active RouterOS connection (`{ client, api }`). The monitor loop, admin endpoint and destination poller share it. `connectRouter()` shares one in-flight connect between concurrent callers.
 - `routeros-client` returns string values for booleans and numbers — always compare with both `true` and `"true"`, and `parseInt` byte counters.
 - Byte counter rollover (64-bit wrap) is handled by clamping negative diffs to 0.
 - No external dependencies for auth — Basic Auth is implemented inline using `Buffer.from(base64)`.

@@ -136,3 +136,88 @@ mikrotik/
 - **routeros-client** — MikroTik RouterOS API client
 - **Chart.js** — browser-side charting
 - **dotenv** — environment configuration
+
+## Destination monitor (Cloudflare dashboard)
+
+Besides the live speed graphs, the app can report **where** office traffic goes (Claude, ChatGPT/OpenAI, Cursor, a top-100 sites list, every other destination labelled with its network owner) and **which uplink** carries it. It pushes per-minute totals to the separate Cloudflare Worker dashboard in `../router-destination-monitor` (email-OTP login).
+
+It starts with the server when `WORKER_URL` and `AGENT_TOKEN` are set in `.env` (see `.env.example`), and uses the same router connection. Code is in `destinations/`; `npm test` runs its checks. Run only one copy of the app with these set, or traffic is counted twice.
+
+### Security first: the router's public IP
+
+Do not expose the RouterOS API (8728/8729), Winbox (8291), SSH or WebFig to the internet. Run the app on a machine in the office: it talks to the router on the LAN and only makes outbound HTTPS calls.
+
+Check from **outside** the office (a phone hotspot, for example):
+
+```bash
+nmap -Pn -p 21,22,23,80,443,8291,8728,8729 YOUR_PUBLIC_IP
+```
+
+Every port should be `filtered` or `closed`. On the router:
+
+```
+/ip service print
+/ip firewall filter print where chain=input
+```
+
+Disable services you don't use (`/ip service disable telnet,ftp,www,api-ssl`) and restrict the API to the app's address (`/ip service set api address=192.168.88.50/32`).
+
+
+### Router setup
+
+Create a read-only user for the app:
+
+```
+/user group add name=monitor policy=read,api,!write,!policy,!sensitive
+/user add name=monitor group=monitor password=CHANGE_ME address=192.168.88.50/32
+```
+
+Requirements:
+
+- **Office devices use the router as their DNS server.** Without this, the DNS cache is empty and destinations show up as raw IPs.
+- **Connection byte counters.** Check that `/ip firewall connection print detail` shows `orig-bytes` and `repl-bytes` on your RouterOS version. The app reads them as `origBytes`/`replBytes` (see `destinations/core.js`).
+
+
+### Name destinations with TLS SNI (recommended)
+
+Office devices often don't use the router for DNS, so the DNS cache can't name destinations. Instead, mangle rules read the site name from each HTTPS handshake (`tls-host`) and add the server IP to an address-list per service or site (`dm-svc-claude`, `dm-site-google.com`, ...). The poller reads those lists every minute.
+
+```bash
+npm run -s router-rules > router-rules.rsc   # or: npm run router-rules:apply (needs MIKROTIK_ADMIN_USER/PASSWORD)
+```
+
+Upload `router-rules.rsc` to the router (Files), then run `/import router-rules.rsc`. Or send it over SSH with a write-capable user (every line uses full paths, so this works without file upload):
+
+```bash
+ssh -i ~/.ssh/KEY USER@ROUTER "$(grep -v '^#' router-rules.rsc)"
+```
+
+Re-running it replaces the old rules. To remove everything:
+
+```
+/ip firewall mangle remove [find comment~"^dm:"]
+/ip firewall address-list remove [find list~"^dm-"]
+```
+
+Notes:
+- Only the first 8 KB of each HTTPS connection goes through the rules, so the CPU cost stays low. Check `/system resource` CPU after applying.
+- QUIC (HTTP/3 over UDP) has no `tls-host` match, but its traffic is still named when the same server IP was seen over TCP.
+- Run `/ip firewall address-list print where list~"^dm-"` a few minutes after applying. If it stays empty, your RouterOS build doesn't match large (split) ClientHellos, and SNI naming won't work on it.
+- After editing `destinations/services.js`, regenerate and re-import the script.
+
+
+### Uplinks, IP names
+
+- `UPLINKS=BracNet=ether5-bracnet,Orbit=OrbitPPP` (defaults to `MIKROTIK_INTERFACES`): each WAN interface's byte counters are charted on the **Uplinks** tab (download = rx, upload = tx). Down or idle links write no rows.
+- Destination IPs without an SNI/DNS name are labelled with their network owner via Team Cymru's DNS service, e.g. `Cloudflare, Inc. (104.18.2.204)`. IPs in a network a service owns outright (`SERVICE_ASNS` in `destinations/services.js`, e.g. Anthropic AS399358) count as that service. This sends destination IPs, not who visited them, to Team Cymru.
+
+
+### Known limits
+
+- **Encrypted DNS / ECH:** browsers using DNS-over-HTTPS skip the router's DNS cache, so their traffic shows as raw IPs. Block DoH, or force DNS to the router, if you need full coverage.
+- **Shared CDN IPs:** one IP can serve many sites. Names come from the last DNS answer seen for that IP, so attribution is approximate.
+- **Retries can double-count:** ingest adds to existing totals. If the Worker applied a batch but the response was lost, the app resends it.
+- **D1 write budget:** about 55 rows per minute with the defaults (TOP_N=50, FLUSH_SECONDS=300). Raising TOP_N may need the Workers Paid plan.
+- **Dashboard refresh:** polls every 30 s, not live streaming.
+- **Top-100 list:** hand-picked in `destinations/services.js`. Swap in the Tranco list for the exact ranking.
+- **Privacy:** this logs where staff browse. Have a written policy and tell employees before you turn it on.
