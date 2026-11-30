@@ -137,6 +137,23 @@ mikrotik/
 - **Chart.js** — browser-side charting
 - **dotenv** — environment configuration
 
+## Login (email link or code)
+
+Every page, API call and the live feed require a login. Enter your email on `/login`; the app emails a one-click sign-in link and a 6-digit code (both single-use, valid 10 minutes). Only addresses in `ALLOWED_EMAILS` get one.
+
+Set in `.env` (see `.env.example`):
+
+| Setting | Example |
+|---|---|
+| `ALLOWED_EMAILS` | `you@example.com,ops@example.com` |
+| `EMAIL_API_URL` | `https://api.resend.com/emails` (any HTTPS API taking `{from, to, subject, text, html}`) |
+| `EMAIL_API_KEY` | sent as `Authorization: Bearer ...` |
+| `EMAIL_FROM` | `Traffic Monitor <noreply@yourdomain.com>` (domain verified with the provider) |
+| `APP_URL` | `https://monitor.yourdomain.com` (needed for the sign-in link) |
+| `SESSION_SECRET` | `openssl rand -hex 32` (so logins survive restarts) |
+
+The separate `/admin` page still has its own username/password on top of this.
+
 ## Destination monitor (Cloudflare dashboard)
 
 Besides the live speed graphs, the app can report **where** office traffic goes (Claude, ChatGPT/OpenAI, Cursor, a top-100 sites list, every other destination labelled with its network owner) and **which uplink** carries it. It pushes per-minute totals to the separate Cloudflare Worker dashboard in `../router-destination-monitor` (email-OTP login).

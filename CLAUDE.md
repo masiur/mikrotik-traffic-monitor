@@ -35,8 +35,10 @@ No linter is configured.
 
 **Destination monitor (`destinations/`):** started from `server.js` when `WORKER_URL` and `AGENT_TOKEN` are set. Every `DEST_POLL_SECONDS` it reads `/ip/firewall/connection`, `/interface` (uplinks from `UPLINKS`, default `MIKROTIK_INTERFACES`) and the `dm-` SNI address-lists on the shared connection, aggregates per-minute bytes by service/site/destination/uplink (`core.js`, pure and tested), labels raw IPs with their network owner (`names.js`, Team Cymru DNS), and POSTs to the Cloudflare Worker in `../router-destination-monitor`. First poll after start or an error is only a baseline.
 
+**Login (`auth.js`):** every page, `/api/*` and Socket.IO need `req.session.email`, set by email one-time code (`POST /api/auth/request-otp` + `/api/auth/verify`) or the single-use magic link (`/auth/magic`, built from `APP_URL`). Only `ALLOWED_EMAILS`; mail goes through `EMAIL_API_URL`/`EMAIL_API_KEY`/`EMAIL_FROM`. Codes live in memory. `/admin` keeps its separate username/password.
+
 **Key API endpoints:**
-- `GET /api/config` — public, returns app title/logo/interface list for frontend init
+- `GET /api/config` — returns app title/logo/interface list for frontend init (needs login)
 - `GET /api/admin/users` — Basic Auth protected, returns ARP/DHCP user list from router
 
 **Socket.IO events:**
@@ -48,7 +50,8 @@ No linter is configured.
 All config via `.env` (see `.env.example`). Key variables:
 - `MIKROTIK_HOSTS` — comma-separated router IPs (failover order)
 - `MIKROTIK_INTERFACES` / `MIKROTIK_VLAN_INTERFACES` — which interfaces to monitor
-- `ADMIN_USER` / `ADMIN_PASSWORD` — credentials for `/admin` Basic Auth
+- `ADMIN_USER` / `ADMIN_PASSWORD` — credentials for `/admin`
+- `ALLOWED_EMAILS`, `EMAIL_API_URL`, `EMAIL_API_KEY`, `EMAIL_FROM`, `APP_URL`, `SESSION_SECRET` — email login
 
 ## Important Patterns
 
