@@ -26,13 +26,13 @@
 <main>
   <h1>MikroTik Traffic Monitor</h1>
   <form id="f-email">
-    <p>Enter your email to get a 6-digit login code.</p>
+    <p>Enter your email to get a sign-in link and code.</p>
     <label for="email">Email</label>
     <input id="email" type="email" autocomplete="email" required autofocus>
     <button type="submit">Send code</button>
   </form>
   <form id="f-code" hidden>
-    <p>Enter the code sent to <b id="sent-to"></b>. It expires in 10 minutes.</p>
+    <p>Check <b id="sent-to"></b>: click the sign-in link in the email, or enter the code. Both expire in 10 minutes.</p>
     <label for="code">Login code</label>
     <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" required>
     <button type="submit">Sign in</button>
@@ -42,6 +42,7 @@
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+if (new URLSearchParams(location.search).has("expired")) $("err").textContent = "That sign-in link has expired or was already used. Request a new one.";
 async function post(url, body) {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
