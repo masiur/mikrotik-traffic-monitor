@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — MikroTik Traffic Monitor</title>
+<style>
+  :root { color-scheme: dark light; --bg:#0d1117; --card:#161b22; --fg:#e6edf3; --muted:#8b949e; --line:#30363d; --accent:#3b82f6; --err:#f85149; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f6f8fa; --card:#fff; --fg:#1f2328; --muted:#656d76; --line:#d0d7de; --err:#cf222e; } }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+  main { width:min(360px, 92vw); background:var(--card); border:1px solid var(--line); border-radius:12px; padding:28px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  p { color:var(--muted); margin:0 0 18px; font-size:14px; }
+  label { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
+  input { width:100%; font:inherit; padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  input:focus { outline:2px solid var(--accent); outline-offset:1px; }
+  button { width:100%; margin-top:14px; font:inherit; font-weight:600; padding:10px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:default; }
+  .link { background:none; color:var(--muted); font-weight:400; margin-top:10px; }
+  .err { color:var(--err); font-size:13px; min-height:1.3em; margin:10px 0 0; }
+  [hidden] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>MikroTik Traffic Monitor</h1>
+  <form id="f-email">
+    <p>Enter your email to get a 6-digit login code.</p>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="email" required autofocus>
+    <button type="submit">Send code</button>
+  </form>
+  <form id="f-code" hidden>
+    <p>Enter the code sent to <b id="sent-to"></b>. It expires in 10 minutes.</p>
+    <label for="code">Login code</label>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" required>
+    <button type="submit">Sign in</button>
+    <button type="button" class="link" id="back">Use a different email</button>
+  </form>
+  <p class="err" id="err" role="alert"></p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+async function post(url, body) {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+}
+function busy(form, on) { form.querySelectorAll("button").forEach((b) => (b.disabled = on)); }
+
+$("f-email").onsubmit = async (e) => {
+  e.preventDefault();
+  $("err").textContent = "";
+  busy(e.target, true);
+  try {
+    await post("/api/auth/request-otp", { email: $("email").value });
+    $("sent-to").textContent = $("email").value;
+    $("f-email").hidden = true;
+    $("f-code").hidden = false;
+    $("code").focus();
+  } catch (err) { $("err").textContent = err.message; }
+  busy(e.target, false);
+};
+
+$("f-code").onsubmit = async (e) => {
+  e.preventDefault();
+  $("err").textContent = "";
+  busy(e.target, true);
+  try {
+    await post("/api/auth/verify", { email: $("email").value, code: $("code").value });
+    location.href = "/";
+  } catch (err) { $("err").textContent = err.message; busy(e.target, false); }
+};
+
+$("back").onclick = () => { $("f-code").hidden = true; $("f-email").hidden = false; $("err").textContent = ""; };
+</script>
+</body>
+</html>

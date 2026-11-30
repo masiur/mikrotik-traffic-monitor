@@ -7,6 +7,7 @@ const session = require("express-session");
 const Database = require("better-sqlite3");
 const crypto = require("crypto");
 const { startDestinationPoller } = require("./destinations/poller");
+const { setupEmailAuth } = require("./auth");
 require("dotenv").config();
 
 const app = express();
@@ -69,18 +70,22 @@ if (!defaultUser) {
   console.log(`[+] Seeded default admin (user: ${seedUser}, pass: ${seedPass})`);
 }
 
-// Session middleware
-const SESSION_SECRET = process.env.SESSION_SECRET || "mikrotik-monitor-session-v1";
-app.use(
-  session({
-    secret: SESSION_SECRET,
-    resave: false,
-    saveUninitialized: false,
-    cookie: { httpOnly: true, maxAge: 24 * 60 * 60 * 1000, path: "/", sameSite: "lax" },
-  })
-);
+// Session middleware. Without SESSION_SECRET a random one is used (everyone logs in again after a restart).
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+// Behind a reverse proxy / Cloudflare tunnel: trust X-Forwarded-Proto so cookies get "Secure" on HTTPS.
+app.set("trust proxy", 1);
+const sessionMiddleware = session({
+  secret: SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false,
+  cookie: { httpOnly: true, maxAge: 24 * 60 * 60 * 1000, path: "/", sameSite: "lax", secure: "auto" },
+});
+app.use(sessionMiddleware);
 
 app.use(express.json());
+
+// Email one-time-code login in front of everything below (pages, API, Socket.IO).
+setupEmailAuth(app, io, sessionMiddleware, path.join(__dirname, "public", "login.html"));
 
 // Config
 const HOSTS = (process.env.MIKROTIK_HOSTS || "192.168.88.1")
