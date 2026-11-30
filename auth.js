@@ -21,7 +21,9 @@ const normEmail = (x) => String(x ?? "").trim().toLowerCase();
 const hash = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const sameHash = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-function setupEmailAuth(app, io, sessionMiddleware, loginPage) {
+// publicPaths: extra paths anyone can open without logging in (e.g. the public WAN page).
+function setupEmailAuth(app, io, sessionMiddleware, loginPage, publicPaths = []) {
+  const openPaths = new Set([...OPEN_PATHS, ...publicPaths]);
   const env = process.env;
   const disabled = env.AUTH_DISABLED === "true";
   const allowed = env.ALLOWED_EMAILS ? env.ALLOWED_EMAILS.split(",").map(normEmail).filter(Boolean) : [];
@@ -139,16 +141,17 @@ function setupEmailAuth(app, io, sessionMiddleware, loginPage) {
 
   // Everything else needs a logged-in session.
   app.use((req, res, next) => {
-    if (disabled || OPEN_PATHS.has(req.path) || req.session?.email) return next();
+    if (disabled || openPaths.has(req.path) || req.session?.email) return next();
     if (req.path.startsWith("/api/")) return res.status(401).json({ error: "Not authenticated" });
     res.redirect("/login");
   });
 
-  // Live data over Socket.IO too.
+  // Socket.IO accepts everyone (the public WAN page needs live data); socket.data.authed tells
+  // server.js which sockets may receive private events.
   io.engine.use(sessionMiddleware);
   io.use((socket, next) => {
-    if (disabled || socket.request.session?.email) return next();
-    next(new Error("Not authenticated"));
+    socket.data.authed = disabled || Boolean(socket.request.session?.email);
+    next();
   });
 }
 

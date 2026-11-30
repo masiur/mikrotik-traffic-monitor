@@ -85,7 +85,18 @@ app.use(sessionMiddleware);
 app.use(express.json());
 
 // Email one-time-code login in front of everything below (pages, API, Socket.IO).
-setupEmailAuth(app, io, sessionMiddleware, path.join(__dirname, "public", "login.html"));
+// The WAN page and its config are public; VLAN and admin data need a login.
+setupEmailAuth(app, io, sessionMiddleware, path.join(__dirname, "public", "login.html"), [
+  "/", "/index.html", "/api/config",
+]);
+const PRIVATE_ROOM = "private";
+
+// Router host is only shown to logged-in users.
+const connectedInfo = (authed) => (authed ? { host: connectedHost, routerName } : { routerName });
+function emitConnected() {
+  io.to(PRIVATE_ROOM).emit("connected", connectedInfo(true));
+  io.except(PRIVATE_ROOM).emit("connected", connectedInfo(false));
+}
 
 // Config
 const HOSTS = (process.env.MIKROTIK_HOSTS || "192.168.88.1")
@@ -117,7 +128,7 @@ app.get("/api/config", (req, res) => {
     appTitle: APP_TITLE,
     appLogo: APP_LOGO,
     interfaces: INTERFACES,
-    vlanInterfaces: VLAN_INTERFACES,
+    vlanInterfaces: req.session?.email ? VLAN_INTERFACES : [],
   });
 });
 
@@ -416,7 +427,7 @@ async function startMonitor() {
   }
 
   routerName = await getRouterIdentity(api);
-  io.emit("connected", { host: connectedHost, routerName });
+  emitConnected();
 
   let prevStats = await getInterfaceStats(api);
   if (!prevStats) {
@@ -442,7 +453,7 @@ async function startMonitor() {
         return;
       }
       routerName = await getRouterIdentity(newApi);
-      io.emit("connected", { host: connectedHost, routerName });
+      emitConnected();
       prevStats = await getInterfaceStats(newApi);
       setTimeout(loop, POLL_INTERVAL);
       return;
@@ -461,7 +472,7 @@ async function startMonitor() {
     const now = Date.now();
     saveHistory(now, { ...wanSpeeds, ...vlanSpeeds });
     io.emit("traffic", { timestamp: now / 1000, speeds: wanSpeeds });
-    io.emit("vlan_traffic", { timestamp: now / 1000, speeds: vlanSpeeds });
+    io.to(PRIVATE_ROOM).emit("vlan_traffic", { timestamp: now / 1000, speeds: vlanSpeeds });
 
     setTimeout(loop, POLL_INTERVAL);
   };
@@ -496,7 +507,7 @@ async function startAdminPoll() {
     if (type === "queue-only") filtered = users.filter(u => u.queueName);
     else if (type === "no-queue") filtered = users.filter(u => !u.queueName);
 
-    io.emit("admin_users", {
+    io.to(PRIVATE_ROOM).emit("admin_users", {
       users: filtered,
       totalAll: users.length,
       totalQueued: users.filter(u => u.queueName).length,
@@ -511,28 +522,34 @@ async function startAdminPoll() {
 
 io.on("connection", (socket) => {
   console.log("[*] Client connected");
+  const authed = socket.data.authed;
+  if (authed) socket.join(PRIVATE_ROOM);
 
   // Send current state immediately to new clients (fixes page-switch issue)
   if (monitorRunning && connectedHost) {
-    socket.emit("connected", { host: connectedHost, routerName });
+    socket.emit("connected", connectedInfo(authed));
   }
 
   socket.on("start_monitor", () => {
-    socket.emit("history", loadHistory());
+    const history = loadHistory();
+    socket.emit("history", authed ? history : { wan: history.wan, vlan: [] });
     startMonitor();
   });
 
-  // Admin panel: join watchers group
+  // Admin panel: logged-in users only
   socket.on("admin_watch", () => {
+    if (!authed) return;
     adminWatchers++;
     startAdminPoll();
   });
 
   socket.on("admin_unwatch", () => {
+    if (!authed) return;
     adminWatchers = Math.max(0, adminWatchers - 1);
   });
 
   socket.on("admin_filter", (filters) => {
+    if (!authed) return;
     if (filters.vlan !== undefined) adminFilters.vlan = filters.vlan;
     if (filters.type !== undefined) adminFilters.type = filters.type;
   });

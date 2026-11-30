@@ -360,7 +360,7 @@
             socket.on('connect', () => { socket.emit('start_monitor'); });
             socket.on('connected', (data) => {
                 document.getElementById('statusDot').classList.add('connected');
-                document.getElementById('statusText').textContent = `${data.routerName} @ ${data.host}`;
+                document.getElementById('statusText').textContent = data.host ? `${data.routerName} @ ${data.host}` : data.routerName;
             });
 
             socket.on('history', (history) => {
